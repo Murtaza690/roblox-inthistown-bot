@@ -1,4 +1,4 @@
-import asyncio, json, os, subprocess, urllib.request
+import asyncio, json, os, subprocess, urllib.parse, urllib.request
 import edge_tts
 
 prompt = """Create a viral 90-word English Roblox storytime script in the style of '#inthistown'.
@@ -7,42 +7,33 @@ Return ONLY valid JSON with:
 - "title": catchy YouTube Shorts title with #roblox #storytime #inthistown
 - "scenes": list of 6 objects, each having "narration" (12-16 words) and "image_prompt" (detailed 3D Roblox Studio render style prompt keeping the exact same character appearance across all scenes, vertical 9:16 composition, no text in image)."""
 
-print("1. Calling Gemini...")
-gem_host = "generativelanguage" + ".googleapis.com"
-gem_path = "/v1beta/models/gemini-2.5-flash:generateContent"
-gem_url = f"https://{gem_host}{gem_path}?key={os.environ['GEMINI_API_KEY']}"
-
-gem_req = urllib.request.Request(
-    gem_url,
+print("1. Generating story...")
+txt_url = "https://text." + "pollinations.ai/"
+txt_req = urllib.request.Request(
+    txt_url,
     data=json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"}
+        "messages": [{"role": "user", "content": prompt}],
+        "model": "openai",
+        "jsonMode": True
     }).encode("utf-8"),
-    headers={"Content-Type": "application/json"}
+    headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
 )
-with urllib.request.urlopen(gem_req, timeout=45) as resp:
-    gem_out = json.loads(resp.read().decode())
-    data = json.loads(gem_out["candidates"][0]["content"]["parts"][0]["text"])
+with urllib.request.urlopen(txt_req, timeout=60) as resp:
+    raw_text = resp.read().decode("utf-8").strip()
+    if raw_text.startswith("```"):
+        raw_text = raw_text.split("```")[1].lstrip("json").strip()
+    data = json.loads(raw_text)
 
 full_story = " ".join(s["narration"] for s in data["scenes"])
 print("TITLE:", data["title"])
 
-print("2. Generating 6 scene images...")
-hf_host = "router." + "huggingface.co"
-hf_path = "/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-hf_url = f"https://{hf_host}{hf_path}"
-
+print("2. Generating 6 Roblox scene images...")
 for idx, scene in enumerate(data["scenes"]):
     print(f"Generating image {idx+1}/6...")
-    req = urllib.request.Request(
-        hf_url,
-        data=json.dumps({"inputs": scene["image_prompt"]}).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {os.environ['HF_TOKEN']}",
-            "Content-Type": "application/json"
-        }
-    )
-    with urllib.request.urlopen(req, timeout=60) as resp, open(f"scene_{idx}.jpg", "wb") as f:
+    encoded = urllib.parse.quote(scene["image_prompt"])
+    img_url = f"https://pollinations.ai{encoded}?width=1080&height=1920&nologo=true&seed={100 + idx}"
+    req = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=90) as resp, open(f"scene_{idx}.jpg", "wb") as f:
         f.write(resp.read())
 
 print("3. Generating voiceover and captions...")
