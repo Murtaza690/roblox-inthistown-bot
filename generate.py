@@ -1,8 +1,5 @@
 import asyncio, json, os, subprocess, urllib.request
 import edge_tts
-from google import genai
-
-client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
 prompt = """Create a viral 90-word English Roblox storytime script in the style of '#inthistown'.
 Must start with 'In this town,' followed by a mysterious rule, a timer or challenge, and a dramatic twist.
@@ -10,17 +7,25 @@ Return ONLY valid JSON with:
 - "title": catchy YouTube Shorts title with #roblox #storytime #inthistown
 - "scenes": list of 6 objects, each having "narration" (12-16 words) and "image_prompt" (detailed 3D Roblox Studio render style prompt keeping the exact same character appearance across all scenes, vertical 9:16 composition, no text in image)."""
 
-res = client.models.generate_content(
-    model="gemini-2.5-flash",
-    contents=prompt,
-    config={"response_mime_type": "application/json"}
+# 1. Generate story & 6 scene prompts via Gemini REST API
+gem_url = f"https://googleapis.com{os.environ['GEMINI_API_KEY']}"
+gem_req = urllib.request.Request(
+    gem_url,
+    data=json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }).encode("utf-8"),
+    headers={"Content-Type": "application/json"}
 )
-data = json.loads(res.text)
+with urllib.request.urlopen(gem_req) as resp:
+    gem_out = json.loads(resp.read().decode())
+    data = json.loads(gem_out["candidates"][0]["content"]["parts"][0]["text"])
+
 full_story = " ".join(s["narration"] for s in data["scenes"])
 print("TITLE:", data["title"])
 print("STORY:", full_story)
 
-# 1. Generate 6 Roblox-style scene images via Hugging Face free inference
+# 2. Generate 6 Roblox-style scene images via Hugging Face FLUX
 for idx, scene in enumerate(data["scenes"]):
     req = urllib.request.Request(
         "https://huggingface.co",
@@ -33,7 +38,7 @@ for idx, scene in enumerate(data["scenes"]):
     with urllib.request.urlopen(req) as resp, open(f"scene_{idx}.jpg", "wb") as f:
         f.write(resp.read())
 
-# 2. Generate English narration + word timestamps
+# 3. Generate English narration + word timestamps
 async def make_audio():
     comm = edge_tts.Communicate(full_story, "en-US-AndrewNeural", rate="+10%", boundary="WordBoundary")
     words = []
@@ -49,7 +54,7 @@ async def make_audio():
 
 words = asyncio.run(make_audio())
 
-# 3. Group into 2-3 word bold captions
+# 4. Group into 2-3 word bold captions
 def fmt_time(t):
     h, m = int(t // 3600), int((t % 3600) // 60)
     s, ms = int(t % 60), int((t - int(t)) * 1000)
@@ -61,7 +66,7 @@ with open("subs.srt", "w", encoding="utf-8") as f:
         text = " ".join(w[2] for w in chunk)
         f.write(f"{i//3 + 1}\n{fmt_time(chunk[0][0])} --> {fmt_time(chunk[-1][1])}\n{text}\n\n")
 
-# 4. Animate images with smooth zoom and burn captions
+# 5. Animate images with smooth zoom and burn captions
 total_dur = words[-1][1] + 0.5
 per_scene = total_dur / len(data["scenes"])
 clips = []
