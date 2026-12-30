@@ -1,0 +1,28 @@
+name: Auto Generate Roblox Short
+on:
+  schedule:
+    - cron: '0 14 * * *' # Runs daily at 7:00 PM PKT (14:00 UTC)
+  workflow_dispatch:
+
+jobs:
+  build-video:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-liberation
+          pip install google-genai edge-tts
+      - name: Generate video
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python generate.py
+      - name: Save test video
+        uses: actions/upload-artifact@v4
+        with:
+          name: roblox-short-preview
+          path: final_short.mp4
