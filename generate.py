@@ -7,8 +7,11 @@ Return ONLY valid JSON with:
 - "title": catchy YouTube Shorts title with #roblox #storytime #inthistown
 - "scenes": list of 6 objects, each having "narration" (12-16 words) and "image_prompt" (detailed 3D Roblox Studio render style prompt keeping the exact same character appearance across all scenes, vertical 9:16 composition, no text in image)."""
 
-# 1. Generate story & 6 scene prompts via Gemini REST API
-gem_url = f"https://googleapis.com{os.environ['GEMINI_API_KEY']}"
+print("1. Calling Gemini...")
+gem_host = "generativelanguage" + ".googleapis.com"
+gem_path = "/v1beta/models/gemini-2.5-flash:generateContent"
+gem_url = f"https://{gem_host}{gem_path}?key={os.environ['GEMINI_API_KEY']}"
+
 gem_req = urllib.request.Request(
     gem_url,
     data=json.dumps({
@@ -17,28 +20,32 @@ gem_req = urllib.request.Request(
     }).encode("utf-8"),
     headers={"Content-Type": "application/json"}
 )
-with urllib.request.urlopen(gem_req) as resp:
+with urllib.request.urlopen(gem_req, timeout=45) as resp:
     gem_out = json.loads(resp.read().decode())
     data = json.loads(gem_out["candidates"][0]["content"]["parts"][0]["text"])
 
 full_story = " ".join(s["narration"] for s in data["scenes"])
 print("TITLE:", data["title"])
-print("STORY:", full_story)
 
-# 2. Generate 6 Roblox-style scene images via Hugging Face FLUX
+print("2. Generating 6 scene images...")
+hf_host = "router." + "huggingface.co"
+hf_path = "/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+hf_url = f"https://{hf_host}{hf_path}"
+
 for idx, scene in enumerate(data["scenes"]):
+    print(f"Generating image {idx+1}/6...")
     req = urllib.request.Request(
-        "https://huggingface.co",
+        hf_url,
         data=json.dumps({"inputs": scene["image_prompt"]}).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {os.environ['HF_TOKEN']}",
             "Content-Type": "application/json"
         }
     )
-    with urllib.request.urlopen(req) as resp, open(f"scene_{idx}.jpg", "wb") as f:
+    with urllib.request.urlopen(req, timeout=60) as resp, open(f"scene_{idx}.jpg", "wb") as f:
         f.write(resp.read())
 
-# 3. Generate English narration + word timestamps
+print("3. Generating voiceover and captions...")
 async def make_audio():
     comm = edge_tts.Communicate(full_story, "en-US-AndrewNeural", rate="+10%", boundary="WordBoundary")
     words = []
@@ -54,7 +61,6 @@ async def make_audio():
 
 words = asyncio.run(make_audio())
 
-# 4. Group into 2-3 word bold captions
 def fmt_time(t):
     h, m = int(t // 3600), int((t % 3600) // 60)
     s, ms = int(t % 60), int((t - int(t)) * 1000)
@@ -66,7 +72,7 @@ with open("subs.srt", "w", encoding="utf-8") as f:
         text = " ".join(w[2] for w in chunk)
         f.write(f"{i//3 + 1}\n{fmt_time(chunk[0][0])} --> {fmt_time(chunk[-1][1])}\n{text}\n\n")
 
-# 5. Animate images with smooth zoom and burn captions
+print("4. Rendering final video with FFmpeg...")
 total_dur = words[-1][1] + 0.5
 per_scene = total_dur / len(data["scenes"])
 clips = []
